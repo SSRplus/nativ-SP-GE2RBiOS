@@ -1542,7 +1542,9 @@ Mnemonic: `VPCK<dest><src>`, e.g. VPCKU8F32 = float → unorm8 packing; VPCKF32U
 **Operation:** for each destination component *i* enabled in `dest_mask`:
 `dest[i] = convert(src[sel(i)])`. `convert` is:
 - int → float: normalized if `scale` = 1 (§2.5: ÷255 for U8, etc.), raw if 0
-- float → int: normalized (clamp, ×255, round) if `scale` = 1, raw truncating conversion if 0
+- float → int: normalized (clamp, ×255, round) if `scale` = 1; if 0, clamp to the destination
+  integer range and truncate toward zero (without scaling). The runtime converts NaN to zero
+  in the unscaled path.
 - float → float, int → int: value conversion (F32↔F16 rounding; integer width change)
 
 The destination is written in its packed form (§2.5). For example, VPCKU8F32 with mask xyzw writes

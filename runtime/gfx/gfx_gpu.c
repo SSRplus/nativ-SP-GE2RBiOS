@@ -549,6 +549,10 @@ static SDL_GPUDevice *create_gpu_device(void) {
 	return d;
 }
 
+#if defined(SDL_PLATFORM_IOS) && defined(RECOMP_MTL_ARCHIVE)
+static int ios_float32_point_only;
+#endif
+
 void *gfx_gpu_create_device(void) {
 #ifdef __ANDROID__
 	const char *loader = getenv("NATIV_CUSTOM_VULKAN") ? getenv("SDL_VULKAN_LIBRARY") : NULL;
@@ -570,6 +574,9 @@ void *gfx_gpu_create_device(void) {
 #endif
 #ifdef RECOMP_MTL_ARCHIVE
 	if (d && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_METALLIB) && msl_cache_dir() && !msl_salt()) mtl_archive_on = mtl_archive_open(msl_cache_dir(), msl_lib_store);
+#endif
+#if defined(SDL_PLATFORM_IOS) && defined(RECOMP_MTL_ARCHIVE)
+	ios_float32_point_only = d && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_MSL) && !mtl_supports_float32_filtering();
 #endif
 	if (d) fprintf(stderr, "    gpu: %s device %s%s\n", SDL_GetGPUDeviceDriver(d), SDL_GetStringProperty(SDL_GetGPUDeviceProperties(d), SDL_PROP_GPU_DEVICE_NAME_STRING, "?"), vk_fragment_stores ? " (robustBufferAccess, fragmentStoresAndAtomics on)" : "");
 	if (d) {
@@ -4629,8 +4636,18 @@ static void bind_unit(const GfxTexture *tex, int unit, SDL_GPUTextureSamplerBind
 	/* RECOMP_GPU_SPRITE_NEAREST=1: a sprite quad's units point-sampled -- above 1x, the Vita's own 1x look exactly (each
 	 * texel a block): no filtering across a layer's edge, so a face's eye and mouth layers meet the face with no hairline */
 	static int sp_near = -1; if (sp_near < 0) sp_near = getenv("RECOMP_GPU_SPRITE_NEAREST") != 0;
-	const int mnf = tex && g_sprite_clamp && sp_near ? 0 : tex ? tex->min_filter : 0, mgf = tex && g_sprite_clamp && sp_near ? 0 : tex ? tex->mag_filter : 0;
-	b->sampler = te ? tex_sampler(te, mnf, mgf, um, vm, (int)GFX_TEX_MIP_LINEAR(tex->format))
+	int mnf = tex && g_sprite_clamp && sp_near ? 0 : tex ? tex->min_filter : 0, mgf = tex && g_sprite_clamp && sp_near ? 0 : tex ? tex->mag_filter : 0;
+	int miplin = tex ? (int)GFX_TEX_MIP_LINEAR(tex->format) : 0;
+#if defined(SDL_PLATFORM_IOS) && defined(RECOMP_MTL_ARCHIVE)
+	/* Older iOS GPUs (including A11) can sample these formats but cannot filter them.
+	 * Point-sample the existing texture instead of requesting unsupported linear filtering
+	 * or downloading the render target. Wide guest uploads use RGBA32F as well. */
+	if (te && ios_float32_point_only &&
+	    (te->view_src ? (te->vfmt == SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT || te->vfmt == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)
+	                  : (!te->bc && !te->rep && tex_wide(te->format))))
+		mnf = mgf = miplin = 0;
+#endif
+	b->sampler = te ? tex_sampler(te, mnf, mgf, um, vm, miplin)
 	                : tex_sampler(&textures[0], tex ? tex->min_filter : 0, tex ? tex->mag_filter : 0, tex ? (tex->u_mode & 15) : 2, tex ? (tex->v_mode & 15) : 2, tex ? (int)GFX_TEX_MIP_LINEAR(tex->format) : 0);
 }
 /* ---------------------------------------------------------------- the draw batch

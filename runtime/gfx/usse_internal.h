@@ -18,6 +18,19 @@ enum {
 };
 enum { TY_U8, TY_S8, TY_O8, TY_U16, TY_S16, TY_F16, TY_F32, TY_C10, TY_U32, TY_S32 };
 
+/* VPCK's unscaled float-to-integer destinations are 8- or 16-bit lanes. */
+static inline int usse_vpck_int_max(int type) {
+	switch (type) {
+	case TY_S8: return 127;
+	case TY_S16: return 32767;
+	case TY_U16: return 65535;
+	default: return 255;   /* U8 and O8 */
+	}
+}
+static inline int usse_vpck_int_min(int type) {
+	return type == TY_S8 || type == TY_S16 ? -usse_vpck_int_max(type) - 1 : 0;
+}
+
 typedef struct {
 	uint8_t bank, type, negabs;   /* negabs: bit0 neg, bit1 abs */
 	uint8_t swiz[4];                /* 0 x,1 y,2 z,3 w,4 '0',5 '1',6 '2',7 'H' */

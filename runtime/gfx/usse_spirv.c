@@ -528,6 +528,14 @@ static uint32_t f_to_s(Spv *s, uint32_t f) { return result1(s, &s->func, SpvOpBi
 static uint32_t fclamp(Spv *s, uint32_t f, float lo, float hi) {
 	uint32_t id = nid(s); INS(&s->func, SpvOpExtInst, t_float(s), id, s->glsl_ext, GLSLFClamp, f, c_float(s, lo), c_float(s, hi)); return id;
 }
+static uint32_t vpck_float_to_int(Spv *s, uint32_t v, int type) {
+	/* Match exec_vpck even with Metal fast math: test NaN by its bits before the float clamp. */
+	uint32_t bits = result1(s, &s->func, SpvOpBitcast, t_uint(s), v);
+	uint32_t abs_bits = uop2(s, SpvOpBitwiseAnd, bits, c_uint(s, 0x7fffffffu));
+	uint32_t nan = result2(s, &s->func, SpvOpUGreaterThan, t_bool(s), abs_bits, c_uint(s, 0x7f800000u));
+	v = result3(s, &s->func, SpvOpSelect, t_float(s), nan, c_float(s, 0), v);
+	return f_to_s(s, fclamp(s, v, usse_vpck_int_min(type), usse_vpck_int_max(type)));
+}
 static uint32_t float_to_lane_spv(Spv *s, uint32_t v, int type) {
 	switch (type) {
 	case TY_F32: return result1(s, &s->func, SpvOpBitcast, t_uint(s), v);
@@ -1083,7 +1091,7 @@ static void emit_vpck(Gen *g, const UOp *op, int *ok) {
 			else if (!src_float && !dst_float) out = rawv;
 			else {
 				uint32_t fv = lane_to_float_spv(s, rawv, op->s1.type);
-				out = dst_float ? float_to_lane_spv(s, fv, op->dst.type) : f_to_s(s, fv);
+				out = dst_float ? float_to_lane_spv(s, fv, op->dst.type) : vpck_float_to_int(s, fv, op->dst.type);
 			}
 			res[c] = out;
 		}

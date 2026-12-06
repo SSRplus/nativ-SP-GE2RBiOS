@@ -257,6 +257,15 @@ static void remove_dir(const char *path) {   /* another GPU's or OS build's fold
 }
 static int cmp_str(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 
+int mtl_supports_float32_filtering(void) {
+	@autoreleasepool {
+		id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+		int supported = device.supports32BitFloatFiltering;
+		[device release];
+		return supported;
+	}
+}
+
 int mtl_archive_open(const char *cache_dir, MtlAirStore store) {
 	static int done; if (done) return on;
 	done = 1;

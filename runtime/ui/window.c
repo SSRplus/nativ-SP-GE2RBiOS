@@ -664,6 +664,7 @@ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
 	SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, 0, 0);
 	if (!s) { fprintf(stderr, "    audio: no playback device (%s, driver %s): the game runs silent\n", SDL_GetError(), SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none"); return 0; }
 	SDL_ResumeAudioStreamDevice(s);
+	adev_frames[slot] = 0;   /* a reused port must not keep its previous device measurement */
 	{	/* the device the stream landed on: its real buffer (the hint is a request) -- the pacing keeps one ahead (audio_pace.h) */
 		SDL_AudioSpec ds; int frames = 0;
 		if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(s), &ds, &frames)) {
@@ -714,6 +715,7 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
 	 * once, not a fraction of a second late */
 	if (overlay_game_paused()) {
 		SDL_ClearAudioStream(s);
+		av_applied[dev - 1] = -1;   /* prime the sync delay again after the deliberate pause */
 		/* and the game's audio thread waits the pause out with the rest of the game. Returned to at once, it ran its
 		 * sound system flat out for as long as the menu stayed open -- every voice and stream played on to its end
 		 * unheard (Killzone: three times real time over a session with menu visits; after them its streamed ambience
@@ -737,14 +739,22 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
 	/* the audio delay: av_auto_delay's measured A/V sync (plus settings.ini's "audio_sync_trim_ms" fine-tune),
 	 * that much audio held in the port's queue beyond the pacing depth, so everything the game hands over
 	 * reaches the speakers that much later while the game's own timing (the buffers it has handed over)
-	 * is unchanged. The queue is topped up with silence when it holds less (the delay rose, or the port
-	 * ran dry); a lower delay drains through the pacing wait below. (A fixed delay, settings
+	 * is unchanged. Prime an empty queue at start/resume only. If the delay rises during playback,
+	 * let the game's next buffers fill the additional space; a lower delay drains through the
+	 * pacing wait below. (A fixed delay, settings
 	 * "audio_delay_ms" / RECOMP_AUDIO_DELAY_MS, was removed 2026-10-15: the dialogue running ahead of the
 	 * lips it was set to hide was NGS reporting a stereo voice's samples at half the hardware's count --
 	 * ngs.c h_voice_state -- and a fixed number went stale with every fix.) */
 	int extra = 0;
 	{	int frame = (int)achan[dev - 1] * 2, q = SDL_GetAudioStreamQueued(s);
-		static int dev_frames = -1; if (dev_frames < 0) dev_frames = getenv("RECOMP_AUDIO_FRAMES") ? atoi(getenv("RECOMP_AUDIO_FRAMES")) : 256;
+		int priming = av_applied[dev - 1] < 0;
+		static int requested_frames = -1;
+		if (requested_frames < 0) {
+			const char *e = getenv("RECOMP_AUDIO_FRAMES");
+			requested_frames = e ? atoi(e) : 256;
+			if (requested_frames <= 0) requested_frames = 256;
+		}
+		int dev_frames = adev_frames[dev - 1] > 0 ? adev_frames[dev - 1] : requested_frames;
 		{	/* this port's own latency for the new buffer, our delay excluded (av_auto_delay) */
 			float bpms = (float)afreq[dev - 1] / 1000.0f * (float)frame, held = av_applied[dev - 1] > 0 ? (float)av_applied[dev - 1] * bpms : 0;
 			float lat = ((float)q - held) / bpms; if (lat < 0) lat = 0;
@@ -753,11 +763,11 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
 		}
 		int dms = av_auto_delay(dev - 1);
 		extra = (int)((uint64_t)dms * afreq[dev - 1] / 1000) * frame;
-		if (extra && q < extra) {
+		int padded = audio_prime_padding(priming, q, extra);
+		if (padded > 0) {
 			static uint8_t zero[8192];
-			int padded = (extra - q) / frame * frame;
 			for (int pad = padded; pad > 0;) { int n = pad < (int)sizeof zero ? pad : (int)sizeof zero; SDL_PutAudioStreamData(s, zero, n); pad -= n; }
-			/* RECOMP_AUDIO_PAD_LOG=1: how often silence goes in between a port's buffers, and how much (each one is an audible gap) */
+			/* RECOMP_AUDIO_PAD_LOG=1: how much silence primes each port on start/resume */
 			static int padlog = -1; if (padlog < 0) padlog = getenv("RECOMP_AUDIO_PAD_LOG") != 0;
 			if (padlog && padded > 0) {
 				static uint32_t pads[8]; static uint64_t pad_bytes[8], buffers[8]; static uint64_t last_us;

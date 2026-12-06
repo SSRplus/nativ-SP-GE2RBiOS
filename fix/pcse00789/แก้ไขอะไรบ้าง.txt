@@ -66,3 +66,9 @@ GOD EATER 2 RAGE BURST (PCSE00789, US) - สิ่งที่แก้จนเ
 - สรุปหลักฐาน: ee4a4c6 (view เปิด, lean ปิด) = 30 FPS แต่ฟ้า; 5ea2613 (view ปิด, lean ปิด) = ช้าและฟ้า -> ฟ้ามาจาก lean ปิด ไม่ใช่ view; ความลื่นมาจาก view. ชุดที่ควรลอง: view เปิด + lean เปิด
 
 - วินิจฉัยความช้าฉากต่อสู้: เปิด RECOMP_GPU_FENCE_STATS=1 ใน pack (log จะมีบรรทัด "gpu fence" บอกเวลาที่ GPU ใช้จริงต่อเฟรม)
+
+[ge2rb-full, 2026-12-07] รวมชุดแก้ของผู้ใช้ (zip all-fix) เข้ามาทั้งหมด
+- gfx_gpu.c + mtl_archive: บน iOS ที่ GPU กรอง texture float32 ไม่ได้ (A11) ใช้ point sampling กับ F32F32/RGBA32F แทนขอ linear (น่าจะเป็นต้นเหตุหย่อมสีของเอฟเฟกต์แสง)
+- usse.c / usse_spirv.c / usse_internal.h: VPCK float->int แบบไม่ scale ต้อง clamp ตามช่วงของปลายทางและ NaN=0 (ไบต์ HDR 256 ต้องเป็น 255) ทั้งฝั่ง CPU และ shader
+- audio_pace.h / window.c: ซิงก์ดีเลย์เสียงแบบ prime ตอน start/resume เท่านั้น ไม่เติมเงียบกลางเกม
+- tests และ docs/usse-isa.md ปรับตามนั้น

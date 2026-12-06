@@ -5,6 +5,8 @@
 
 /* a shader's library (AIR) to keep: key is its MSL cache file's (gfx_gpu.c), entry the function's name in air */
 typedef void (*MtlAirStore)(uint64_t key, int is_fragment, const char *entry, const void *air, size_t n);
+/* The system Metal device's 32-bit float texture filtering capability (iOS uses this device). */
+int mtl_supports_float32_filtering(void);
 /* once, before the first pipeline: the archive in <cache_dir>/metal; 0 when off (RECOMP_MTL_ARCHIVE=0, or no Metal) */
 int mtl_archive_open(const char *cache_dir, MtlAirStore store);
 /* this thread's next pipeline: archive it or not, and whose libraries it should keep (0 none); a pipeline nothing was said of

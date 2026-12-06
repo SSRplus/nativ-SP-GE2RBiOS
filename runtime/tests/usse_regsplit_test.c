@@ -282,6 +282,63 @@ static void interp(UsseProgram *p, const uint32_t sa[256], uint32_t pre, uint32_
 }
 static float f_of(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
 
+/* VPCK of the first component of an even SA word into the first lane of a PA word. */
+static uint64_t vpck_sa(int src_fmt, int dst_fmt, int scale, int pa, int sa) {
+	return 0x4000000000000000ull | (uint64_t)src_fmt << 41 | (uint64_t)dst_fmt << 38 |
+	       1ull << 34 | 2ull << 32 | 3ull << 30 | (uint64_t)pa << 21 |
+	       (uint64_t)scale << 18 | (uint64_t)(sa / 2) << 8;
+}
+static void test_vpck(int vk) {
+#ifndef USSE_REGSPLIT_VK
+	(void)vk;
+#endif
+	const struct {
+		const char *name;
+		int src, dst, scale;
+		uint32_t input[4], lanes[4];
+	} cases[] = {
+		{"F32 to U8",  6, 0, 0, {0x43800000, 0xc1000000, 0x42ff0000, 0x437f0000}, {255, 0, 127, 255}},
+		{"F32 to S8",  6, 1, 0, {0x43000000, 0xc3010000, 0xc1480000, 0x7fc00001}, {127, 0x80, 0xf4, 0}},
+		{"F32 to U16", 6, 3, 0, {0x47800000, 0xff800000, 0x477ffe80, 0x7f800000}, {65535, 0, 65534, 65535}},
+		{"F16 to S16", 5, 4, 0, {0x7800, 0xf801, 0xc300, 0x3800}, {32767, 0x8000, 0xfffd, 0}},
+		{"F16 to O8",  5, 2, 0, {0x5c01, 0xc500, 0x5988, 0x7e01}, {255, 0, 177, 0}},
+		{"scaled F32 to U8", 6, 0, 1, {0x3fc00000, 0xbf000000, 0x3f000000, 0x3e800000}, {255, 0, 128, 64}},
+		{"raw U16 to U8", 3, 0, 0, {256, 513, 65535, 12}, {0, 1, 255, 12}},
+	};
+	for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		char what[112], nm[32];
+		uint32_t sa[256] = {0}, want[4], got[4];
+		uint64_t w[5] = {vbw(OR, 4, PA(8), SA(24), IMM(0))};
+		for (int c = 0; c < 4; c++) {
+			sa[c * 2] = cases[i].input[c];
+			sa[24 + c] = 0x3f800000;  /* untouched upper bits, finite when read as F32 */
+			want[c] = sa[24 + c] | cases[i].lanes[c];
+			w[c + 1] = vpck_sa(cases[i].src, cases[i].dst, cases[i].scale, 8 + c, c * 2);
+		}
+		UsseProgram *p = load(w, 5);
+		interp(p, sa, 0, got);
+		snprintf(what, sizeof what, "VPCK %s: interpreter produces the expected packed lanes", cases[i].name);
+		ck(!memcmp(got, want, sizeof want), what);
+		UsseFragLayout fl = {.color_pa_start = 8, .color_type = TY_F32, .color_comps = 4};
+		uint32_t tex[256] = {0}; int units[16] = {0}, nsmp = 0;
+		SpirvModule m = usse_spirv_translate(p, 0, &fl, tex, 16, units, &nsmp, 2, 0, 0, 0);
+		snprintf(what, sizeof what, "VPCK %s: translates", cases[i].name);
+		ck(m.ok && m.nwords > 0, what);
+		if (m.ok) {
+			snprintf(nm, sizeof nm, "vpck_%u", i);
+			int valid = spirv_val(&m, nm);
+			snprintf(what, sizeof what, "VPCK %s: spirv-val accepts the module", cases[i].name);
+			if (valid >= 0) ck(valid == 1, what);
+#ifdef USSE_REGSPLIT_VK
+			snprintf(what, sizeof what, "VPCK %s: Vulkan produces the expected packed lanes", cases[i].name);
+			if (vk) ck(vk_run(&m, sa, got) && !memcmp(got, want, sizeof want), what);
+#endif
+		}
+		usse_spirv_free(&m);
+		usse_program_free(p);
+	}
+}
+
 int main(void) {
 	recomp_mem = mmap(0, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 	if (recomp_mem == MAP_FAILED) { perror("mmap"); return 2; }
@@ -373,6 +430,11 @@ int main(void) {
 		if (ran[0] && ran[1]) { snprintf(what, sizeof what, "[%s] split on and off give the same pixel bits", pr->name); ck(!memcmp(got[0], got[1], 16), what); }
 	}
 	unsetenv("RECOMP_GPU_REGSPLIT");
+#ifdef USSE_REGSPLIT_VK
+	test_vpck(vk);
+#else
+	test_vpck(0);
+#endif
 	printf("%d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

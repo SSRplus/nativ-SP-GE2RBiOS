@@ -1006,7 +1006,16 @@ static void exec_vpck(Ctx *cx, const UOp *op) {
 			uint32_t outraw;
 			if (op->sub) { float fv = lane_to_float_norm(rawv, op->s1.type); outraw = float_to_lane_norm(fv, op->dst.type); }
 			else if (!is_src_float && !is_dst_float) outraw = rawv;
-			else { float fv = lane_to_float(rawv, op->s1.type); outraw = is_dst_float ? float_to_lane(fv, op->dst.type) : (uint32_t)(int32_t)fv; }
+			else {
+				float fv = lane_to_float(rawv, op->s1.type);
+				if (is_dst_float) outraw = float_to_lane(fv, op->dst.type);
+				else {
+					/* Clamp before the cast and lane mask: e.g. an HDR byte at 256 must stay 255. */
+					if (isnan(fv)) fv = 0.0f;
+					fv = fminf(fmaxf(fv, usse_vpck_int_min(op->dst.type)), usse_vpck_int_max(op->dst.type));
+					outraw = (uint32_t)(int32_t)fv;
+				}
+			}
 			write_raw_lane(cx, &op->dst, offd, c, outraw);
 		}
 	}
