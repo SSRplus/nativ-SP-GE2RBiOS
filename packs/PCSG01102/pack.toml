@@ -1,0 +1,16 @@
+# Attack on Titan 2 (PCSG01102) -- skeleton, filled in once the game's files and the first run's logs are in.
+# Same route as packs/PCSE00789 (God Eater 2 Rage Burst): pack first, then FUNCTION_SEEDS from missed_functions.txt.
+NAME = "PCSG01102"          # TODO: the game's title
+REGION = "Japan"            # TODO: confirm (PCSG = Asia/Japan-line id)
+ELF = "eboot.bin.elf"
+# TODO: from the game's sce_module/ and modules_psvita/ listing
+MODULES = "libc libgxm_es4 libgpu_es4"
+# TODO: LOAD_MODULES = "..." only if the game loads its own .suprx / .self files
+# TODO: FUNCTION_SEEDS = "..." from missed_functions.txt after the first run
+RUN_ENV = "RECOMP_FRAME_RATES=30,60"
+TEST_FRAMES = 600
+
+# TODO: sha256 of eboot.bin.elf (PFS + SELF decrypted); the build log prints it
+[versions."1.00"]
+sha256 = ""
+status = "untested"
