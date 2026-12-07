@@ -10,7 +10,8 @@ MODULES = "libc libgxm_es4 libgpu_es4"
 RUN_ENV = "RECOMP_FRAME_RATES=30,60"
 TEST_FRAMES = 600
 
-# TODO: sha256 of eboot.bin.elf (PFS + SELF decrypted); the build log prints it
-[versions."1.00"]
-sha256 = ""
-status = "untested"
+# No [versions] table yet: the pack's checks of the game's version are skipped until a real sha256 of eboot.bin.elf is known
+# (the first build prints it); then add
+#   [versions."1.00"]
+#   sha256 = "<64 hex digits>"
+#   status = "supported"

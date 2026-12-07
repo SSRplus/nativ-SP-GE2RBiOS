@@ -1,0 +1,129 @@
+# ATTACK ON TITAN 2 (PCSG01102) for iOS 15+, built from your own copy. Run it by hand (Actions > aot2iOS >
+# Run workflow) with two direct download links:
+#   firmware.zip  with PSVUPDAT.PUP and PSP2UPDAT.PUP
+#   game.zip      with app/PCSG01102 (sce_sys/package/work.bin inside) and, if you have it, patch/PCSG01102
+# Results: the IPA and the data zips on a DRAFT release (only people with push access see it; do not publish it).
+name: aot2iOS
+on:
+  workflow_dispatch:
+    inputs:
+      firmware_url:
+        description: "Direct download link: firmware.zip"
+        required: true
+        type: string
+      game_url:
+        description: "Direct download link: game.zip"
+        required: true
+        type: string
+      runner:
+        description: "macOS runner"
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
+      data_output:
+        description: "Data zips: all (first time) / core (after a rebuild) / none"
+        type: choice
+        options: [all, core, none]
+        default: all
+      force_version:
+        description: "Build even if the game's version differs from the pack's (the pack's sha256 is still empty: leave on for the first run; the log prints the sha)"
+        type: boolean
+        default: true
+permissions:
+  contents: write   # (the draft release; GitHub's own token, no secrets to set)
+concurrency:
+  group: aot2iOS
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 350
+    env:
+      ATIV_IOS_TOOLCHAIN: /Users/runner/toolchains/ativ-ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: hide the links in the log
+        run: |
+          python3 - <<'PY'
+          import json, os
+          i = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["inputs"]
+          d = os.path.join(os.environ["RUNNER_TEMP"], "dl"); os.makedirs(d, exist_ok=True)
+          for key, name in (("firmware_url", "firmware.zip"), ("game_url", "game.zip")):
+              url = i[key].strip()
+              if not url.startswith(("https://", "http://")) or any(c.isspace() for c in url):
+                  raise SystemExit(f"::error::{key} is not a single http(s) link")
+              print(f"::add-mask::{url}")
+              with open(os.path.join(d, name + ".aria2in"), "w") as f: f.write(f"{url}\n  out={name}\n  dir={d}\n")
+          PY
+      - name: tools
+        run: |
+          brew install aria2 ninja
+          sudo rm -rf /Library/Developer/CoreSimulator/Caches "$HOME/Library/Developer/CoreSimulator" || true
+          python3 -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt
+          .venv/bin/python -c "import sys, tomllib; print(sys.version)"
+          xcodebuild -version; df -h /
+      - name: toolchain cache
+        id: tc
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
+        with:
+          path: |
+            ~/toolchains/ativ-ios/SDL3
+            ~/toolchains/ativ-ios/spirv-cross
+            ~/toolchains/ativ-ios/ffmpeg
+          key: tc-ios-${{ inputs.runner }}-${{ hashFiles('runtime/platform/ios/setup-toolchain.sh', 'runtime/platform/ffmpeg/rawdec.c') }}
+      - name: toolchain (SDL3, SPIRV-Cross, FFmpeg for iOS)
+        run: bash runtime/platform/ios/setup-toolchain.sh
+      - name: toolchain logs (on failure)
+        if: failure()
+        run: shopt -s nullglob; for f in ~/toolchains/ativ-ios/*.log ~/toolchains/ativ-ios/ffmpeg-src/ffbuild/config.log; do echo "::group::$f"; tail -80 "$f"; echo "::endgroup::"; done
+      - name: toolchain cache save
+        if: steps.tc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
+        with:
+          path: |
+            ~/toolchains/ativ-ios/SDL3
+            ~/toolchains/ativ-ios/spirv-cross
+            ~/toolchains/ativ-ios/ffmpeg
+          key: ${{ steps.tc.outputs.cache-primary-key }}
+      - name: download firmware.zip and game.zip (aria2)
+        run: |
+          cd "$RUNNER_TEMP/dl"
+          for n in firmware game; do
+            aria2c -i "$n.zip.aria2in" -x 8 -s 8 -k 4M --file-allocation=none --max-tries=5 --retry-wait=5 \
+              --allow-overwrite=true --auto-file-renaming=false --console-log-level=warn --summary-interval=30 --download-result=hide
+            if [[ $(head -c 2 "$n.zip") != PK ]]; then
+              echo "::error::$n.zip is not a zip file: the link must download the file itself (not a web page)"; exit 1
+            fi
+            ls -l "$n.zip"
+            mkdir -p "$RUNNER_TEMP/in/$n"
+            bsdtar -xf "$n.zip" -C "$RUNNER_TEMP/in/$n"
+            rm -f "$n.zip" "$n.zip.aria2in"
+          done
+          df -h /
+      - name: decrypt, recompile, build the IPA and the data
+        env:
+          ATIV_DUMP: ${{ runner.temp }}/library
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DATA: ${{ inputs.data_output }}
+          FORCE_VERSION: ${{ inputs.force_version }}
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          TAG="aot2-ios-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          extra=(); [[ $FORCE_VERSION == true ]] && extra=(--force)
+          .venv/bin/python -u dev/ios/build_aot2.py --firmware "$RUNNER_TEMP/in/firmware" --game "$RUNNER_TEMP/in/game" \
+            --out dist --data "$DATA" --release "$TAG" ${extra[@]+"${extra[@]}"} 2>&1 | tee dist/build.log
+          echo "Draft release: **$TAG** (repository page > Releases)" >> "$GITHUB_STEP_SUMMARY"
+      - name: build log artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: build-log
+          path: dist/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: remove the inputs
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/dl" "$RUNNER_TEMP/in" "$RUNNER_TEMP/library"

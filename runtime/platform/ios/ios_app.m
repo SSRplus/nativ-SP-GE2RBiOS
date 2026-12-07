@@ -17,7 +17,11 @@
 #include "ios_app.h"
 
 static NSString *docsDir(void) { return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject; }
-static NSString *dataDir(void) { return [docsDir() stringByAppendingPathComponent:@"ge2rb"]; }
+/* which game this app is: the build script's Info.plist keys (NativDataPrefix, NativAppTitle); an app without them is GE2RB's */
+static NSString *appPrefix(void) { NSString *v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NativDataPrefix"]; return v.length ? v : @"ge2rb"; }
+static NSString *appTitle(void) { NSString *v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NativAppTitle"]; return v.length ? v : @"GOD EATER 2 RAGE BURST — Nativ (PCSE00789)"; }
+static NSString *appFolder(void) { NSString *v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"]; return v.length ? v : @"GE2RB"; }
+static NSString *dataDir(void) { return [docsDir() stringByAppendingPathComponent:appPrefix()]; }
 static NSString *inData(NSString *p) { return [dataDir() stringByAppendingPathComponent:p]; }
 static NSString *readText(NSString *p) { return [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil]; }
 
@@ -55,7 +59,7 @@ static BOOL joinOne(NSString *rel, int parts, unsigned long long partSize, NSStr
 		return NO;
 	}
 	if (first > 0 && [fm attributesOfItemAtPath:tmp error:nil].fileSize < first * partSize) {   /* (the earlier pieces were never joined: their zips are missing) */
-		if (err) *err = [NSString stringWithFormat:@"%@ ยังขาดชิ้นต้นๆ: แตก zip ge2rb-data-game ให้ครบทุกอัน", rel];
+		if (err) *err = [NSString stringWithFormat:@"%@ ยังขาดชิ้นต้นๆ: แตก zip %@-data-game ให้ครบทุกอัน", rel, appPrefix()];
 		return NO;
 	}
 	FILE *out = fopen(tmp.fileSystemRepresentation, first == 0 ? "wb" : "r+b");
@@ -94,7 +98,7 @@ static NSString *prepareData(void (^say)(NSString *)) {
 	NSMutableArray *found = [NSMutableArray array];
 	for (NSString *n in [fm contentsOfDirectoryAtPath:docsDir() error:nil]) {
 		BOOL d = NO; NSString *p = [docsDir() stringByAppendingPathComponent:n];
-		if ([n hasPrefix:@"ge2rb-data"] && [fm fileExistsAtPath:p isDirectory:&d] && d) [found addObject:n];
+		if ([n hasPrefix:[appPrefix() stringByAppendingString:@"-data"]] && [fm fileExistsAtPath:p isDirectory:&d] && d) [found addObject:n];
 	}
 	[found sortUsingSelector:@selector(localizedStandardCompare:)];
 	for (NSString *n in found) {
@@ -111,10 +115,10 @@ static NSString *prepareData(void (^say)(NSString *)) {
 /* nil when the game can start, else what is missing */
 static NSString *checkData(void) {
 	NSFileManager *fm = NSFileManager.defaultManager;
-	if (!readText(inData(@"launch.txt"))) return @"ยังไม่มีข้อมูล core (ge2rb-data-core)";
+	if (!readText(inData(@"launch.txt"))) return [NSString stringWithFormat:@"ยังไม่มีข้อมูล core (%@-data-core)", appPrefix()];
 	NSString *built = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NativBuildID"];
 	NSString *have = [readText(inData(@"build_id.txt")) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-	if (![built isEqualToString:have]) return @"ข้อมูล core ไม่ตรงกับแอปรุ่นนี้: ใส่ ge2rb-data-core.zip จาก build เดียวกับ IPA";
+	if (![built isEqualToString:have]) return [NSString stringWithFormat:@"ข้อมูล core ไม่ตรงกับแอปรุ่นนี้: ใส่ %@-data-core.zip จาก build เดียวกับ IPA", appPrefix()];
 	NSArray *rows = tsvRows(@"manifest.tsv");
 	if (!rows.count) return @"ไม่มี manifest.tsv";
 	int missing = 0; NSString *first = nil;
@@ -175,7 +179,7 @@ static BOOL canReserveGuestMemory(void) {
 		[self.stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:24],
 		[self.stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48]]];
 	UILabel *t = [UILabel new];
-	t.text = @"GOD EATER 2 RAGE BURST — Nativ (PCSE00789)"; t.textColor = UIColor.whiteColor;
+	t.text = appTitle(); t.textColor = UIColor.whiteColor;
 	t.font = [UIFont boldSystemFontOfSize:20]; t.numberOfLines = 0;
 	[self.stack addArrangedSubview:t];
 	self.status = [UILabel new];
@@ -183,7 +187,7 @@ static BOOL canReserveGuestMemory(void) {
 	[self.stack addArrangedSubview:self.status];
 	self.playButton = [self button:@"▶  เล่นเกม" action:@selector(onPlay)];
 	[self button:@"ตรวจ / รวมไฟล์ข้อมูลอีกครั้ง" action:@selector(refresh)];
-	[self button:@"นำเข้าโฟลเดอร์ ge2rb-data…" action:@selector(onImport)];
+	[self button:[NSString stringWithFormat:@"นำเข้าโฟลเดอร์ %@-data…", appPrefix()] action:@selector(onImport)];
 	[self button:@"แชร์ session.log" action:@selector(onShareLog)];
 	UIStackView *row = [UIStackView new]; row.spacing = 12;
 	UILabel *l = [UILabel new]; l.text = @"บันทึก log การเรียกระบบ (ใช้ตอนหาบั๊ก, ช้าลง)"; l.textColor = UIColor.whiteColor; l.font = [UIFont systemFontOfSize:14]; l.numberOfLines = 0;
@@ -204,7 +208,7 @@ static BOOL canReserveGuestMemory(void) {
 		if (!err && !canReserveGuestMemory()) err = @"ระบบไม่ยอมให้จองหน่วยความจำ 4 GB: ต้องติดตั้งด้วยวิธีที่คง entitlement extended-virtual-addressing ไว้ (เช่น TrollStore)";
 		dispatch_async(dispatch_get_main_queue(), ^{
 			self.busy = NO; self.playButton.enabled = err == nil; self.playButton.alpha = err ? 0.4 : 1;
-			self.status.text = err ? [NSString stringWithFormat:@"%@\n\nวิธีใส่ข้อมูล: แตก zip ในแอป ไฟล์ แล้วย้ายโฟลเดอร์ ge2rb-data-… ทั้งหมดไปไว้ที่ บน iPhone ของฉัน > GE2RB จากนั้นกด ตรวจ / รวมไฟล์", err] : @"ไฟล์ครบ พร้อมเล่น\nในเกม: แตะจอเพื่อแสดงปุ่ม, ปุ่มกลมตรงกลางล่างคือเมนู";
+			self.status.text = err ? [NSString stringWithFormat:@"%@\n\nวิธีใส่ข้อมูล: แตก zip ในแอป ไฟล์ แล้วย้ายโฟลเดอร์ %@-data-… ทั้งหมดไปไว้ที่ บน iPhone ของฉัน > %@ จากนั้นกด ตรวจ / รวมไฟล์", err, appPrefix(), appFolder()] : @"ไฟล์ครบ พร้อมเล่น\nในเกม: แตะจอเพื่อแสดงปุ่ม, ปุ่มกลมตรงกลางล่างคือเมนู";
 		});
 	});
 }
@@ -224,7 +228,8 @@ static BOOL canReserveGuestMemory(void) {
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		BOOL scoped = [u startAccessingSecurityScopedResource];
 		NSString *name = u.lastPathComponent;
-		if (![name hasPrefix:@"ge2rb-data"]) name = [@"ge2rb-data-" stringByAppendingString:name];
+		NSString *dp = [appPrefix() stringByAppendingString:@"-data"];
+		if (![name hasPrefix:dp]) name = [[dp stringByAppendingString:@"-"] stringByAppendingString:name];
 		NSString *dst = [docsDir() stringByAppendingPathComponent:name];
 		NSError *e = nil;
 		if (![u.path isEqualToString:dst]) { [NSFileManager.defaultManager removeItemAtPath:dst error:nil]; [NSFileManager.defaultManager copyItemAtPath:u.path toPath:dst error:&e]; }
@@ -251,7 +256,7 @@ static BOOL canReserveGuestMemory(void) {
 /* launch.txt (pipeline/apk.py launch_text): "arg <value>" / "env <NAME>=<value>"; $FILES and $DATA: the data folder */
 static void applyLaunch(int *argc, char ***argv, BOOL importLog) {
 	static char *av[32]; int n = 0;
-	av[n++] = strdup("nativ-ge2rb");
+	av[n++] = strdup([[@"nativ-" stringByAppendingString:appPrefix()] UTF8String]);
 	for (NSString *line in [readText(inData(@"launch.txt")) componentsSeparatedByString:@"\n"]) {
 		if (line.length < 5) continue;
 		NSString *v = [[[line substringFromIndex:4] stringByReplacingOccurrencesOfString:@"$FILES" withString:dataDir()] stringByReplacingOccurrencesOfString:@"$DATA" withString:dataDir()];
