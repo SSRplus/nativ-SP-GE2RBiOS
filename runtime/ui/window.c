@@ -816,7 +816,10 @@ static int frames_in_flight = 2;
  * composite only while the overlay is actually on. ensure_osd_rt resizes both together. */
 static SDL_GPUTransferBuffer *osd_dl, *osd_ul; static uint32_t osd_rtw, osd_rth;
 static int ensure_osd_rt(uint32_t w, uint32_t h) {
-	if (osd_dl && osd_rtw == w && osd_rth == h) return 1;
+	/* both buffers: a partial earlier failure (one created, one not) must not early-out as success --
+	 * osd_round_trip would map the missing one, fail every frame from then on, and the per-frame
+	 * GPU download + fence wait below would run for nothing forever (creation never retried) */
+	if (osd_dl && osd_ul && osd_rtw == w && osd_rth == h) return 1;
 	if (osd_dl) SDL_ReleaseGPUTransferBuffer(gpu, osd_dl);
 	if (osd_ul) SDL_ReleaseGPUTransferBuffer(gpu, osd_ul);
 	SDL_GPUTransferBufferCreateInfo dci = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = 4 * w * h };
@@ -1154,7 +1157,10 @@ static SDL_GPUTexture *src_tex;
 static SDL_GPUTransferBuffer *xfer;
 static uint32_t stw, sth;
 static int ensure_src_texture(uint32_t w, uint32_t h) {
-	if (src_tex && stw == w && sth == h) return 1;
+	/* both objects: a partial earlier failure (the texture created, the transfer buffer not) must not
+	 * early-out as success -- the present loop would then map the NULL xfer, skip the upload, and still
+	 * clear new_frame: every software frame dropped, the picture frozen, until the size changes */
+	if (src_tex && xfer && stw == w && sth == h) return 1;
 	if (src_tex) SDL_ReleaseGPUTexture(gpu, src_tex);
 	if (xfer) SDL_ReleaseGPUTransferBuffer(gpu, xfer);
 	SDL_GPUTextureCreateInfo tci = {
